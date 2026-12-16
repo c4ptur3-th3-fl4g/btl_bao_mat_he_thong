@@ -1,3 +1,4 @@
 thehive_cortex/prod1-cortex/cortex/logs/application.log
 .vscode
 thehive_cortex/prod1-thehive/.env
+.gitignore
