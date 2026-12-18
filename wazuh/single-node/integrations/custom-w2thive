@@ -1,0 +1,71 @@
+#!/var/ossec/framework/python/bin/python3
+
+import hashlib
+import json
+import os
+import sys
+import urllib.error
+import urllib.request
+
+
+def main():
+    if len(sys.argv) < 4:
+        raise SystemExit("Expected alert file, API key placeholder, and TheHive URL")
+
+    alert_path, _, hook_url = sys.argv[1:4]
+    api_key = os.environ.get("THEHIVE_API_KEY")
+    if not api_key:
+        raise SystemExit("THEHIVE_API_KEY is not set in the Wazuh manager environment")
+
+    with open(alert_path, encoding="utf-8") as alert_file:
+        alert = json.load(alert_file)
+
+    rule = alert.get("rule") or {}
+    agent = alert.get("agent") or {}
+    rule_id = str(rule.get("id", "unknown"))
+    agent_id = str(agent.get("id", "unknown"))
+    try:
+        rule_level = int(rule.get("level", 0))
+    except (TypeError, ValueError):
+        rule_level = 0
+
+    alert_id = alert.get("id")
+    if not alert_id:
+        serialized_alert = json.dumps(alert, sort_keys=True, separators=(",", ":"))
+        alert_id = hashlib.sha256(serialized_alert.encode("utf-8")).hexdigest()
+
+    payload = {
+        "type": "wazuh-alert",
+        "source": "wazuh",
+        "sourceRef": str(alert_id),
+        "title": "[Wazuh] " + str(rule.get("description") or "Security alert"),
+        "description": json.dumps(alert, ensure_ascii=False, indent=2),
+        "severity": 3 if rule_level >= 12 else 2 if rule_level >= 7 else 1,
+        "tags": ["wazuh", "rule-" + rule_id, "agent-" + agent_id],
+    }
+
+    request = urllib.request.Request(
+        hook_url.rstrip("/") + "/api/alert",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Authorization": "Bearer " + api_key,
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        },
+        method="POST",
+    )
+
+    try:
+        with urllib.request.urlopen(request, timeout=15) as response:
+            if response.status >= 300:
+                raise SystemExit("TheHive returned HTTP {}".format(response.status))
+    except urllib.error.HTTPError as error:
+        raise SystemExit("TheHive returned HTTP {}".format(error.code)) from None
+    except urllib.error.URLError as error:
+        raise SystemExit("Could not reach TheHive: {}".format(error.reason)) from None
+
+    print("Forwarded Wazuh alert {} to TheHive".format(alert_id))
+
+
+if __name__ == "__main__":
+    main()

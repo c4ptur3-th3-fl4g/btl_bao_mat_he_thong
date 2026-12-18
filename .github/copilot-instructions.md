@@ -6,7 +6,8 @@ This repository is an infrastructure/deployment project, not an application sour
 
 Run Docker Compose and stack scripts from the directory containing `docker-compose.yml`:
 
-- Wazuh: `wazuh/single-node/`
+- Wazuh 5 (active): `wazuh/single-node-v5/`
+- Wazuh 4.14 (rollback): `wazuh/single-node/`
 - TheHive: `thehive_cortex/prod1-thehive/`
 - Cortex: `thehive_cortex/prod1-cortex/`
 
@@ -17,10 +18,10 @@ The shell scripts use relative paths such as `./scripts`, `./.env`, and `./thehi
 Validate a stack without starting containers:
 
 ```bash
-cd wazuh/single-node
+cd wazuh/single-node-v5
 docker compose config --quiet
 
-cd ../../thehive_cortex/prod1-thehive
+cd ../thehive_cortex/prod1-thehive
 docker compose config --quiet
 
 cd ../prod1-cortex
@@ -39,12 +40,10 @@ docker compose up -d
 
 `init.sh` generates `.env`, UID/GID values, the application secret and index configuration, and Nginx certificates if custom certificates are not supplied. It is interactive.
 
-Initialize Wazuh first with a root-owned host setting, then generate certificates and start the stack:
+The active Wazuh 5 stack is initialized in `wazuh/single-node-v5/`; its ignored local `.env`, generated credentials, and certificates are required to start it. For a fresh checkout, follow that directory's README before running:
 
 ```bash
-cd wazuh/single-node
-sudo sysctl -w vm.max_map_count=262144
-docker compose -f generate-indexer-certs.yml run --rm generator
+cd wazuh/single-node-v5
 docker compose up -d
 ```
 
@@ -77,10 +76,10 @@ Read each script's usage block before using backup or restore.
 
 ## Architecture
 
-- `wazuh/single-node/` runs Wazuh Manager, Wazuh Indexer/OpenSearch, and Wazuh Dashboard with TLS certificates mounted under `config/wazuh_indexer_ssl_certs/`.
+- `wazuh/single-node-v5/` is the active Wazuh 5 deployment: Manager, Indexer/OpenSearch, and Dashboard use generated credentials/certificates in its local `config/` tree. `wazuh/single-node/` retains the Wazuh 4.14 deployment and its named volumes for rollback; the two stacks publish overlapping ports and must not run together.
 - `thehive_cortex/prod1-thehive/` runs Cassandra, Elasticsearch, TheHive, and Nginx. Cassandra stores application records, Elasticsearch indexes data, and Nginx terminates TLS on port 8443 and proxies to TheHive.
 - `thehive_cortex/prod1-cortex/` runs Elasticsearch, Cortex, and Nginx. Cortex mounts the Docker socket and executes analyzers/responders as containers; it also uses the host-side job directory configured in `.env`.
-- The TheHive and Cortex stacks are independent Compose projects despite sharing `thehive_cortex/versions.env`. They are not joined by a shared Compose network.
+- The TheHive and Cortex stacks are independent Compose projects despite sharing `thehive_cortex/versions.env`. The Wazuh 5 indexer and TheHive share the external `thehive-wazuh` network for alert delivery; it must exist before starting those services.
 
 Thehive/Cortex container dependencies are health-gated: Cassandra and Elasticsearch must become healthy before TheHive starts, and Elasticsearch must become healthy before Cortex starts. Compose healthchecks and published ports are the primary runtime contract.
 
@@ -88,6 +87,9 @@ Thehive/Cortex container dependencies are health-gated: Cassandra and Elasticsea
 
 - `thehive_cortex/versions.env` is the shared image-version source for Cassandra, Elasticsearch, TheHive, Cortex, and Nginx. Changes affect both stacks and must be tested against both Compose files.
 - Each stack has `dot.env.template`; `init.sh` replaces placeholders, writes `.env`, adds UID/GID, appends `versions.env`, and adds stack-specific Nginx settings.
+- Wazuh 5 local `.env`, generated credentials, certificates, and CA private key are ignored deployment state under `wazuh/single-node-v5/`; do not commit them.
+- Wazuh 4.14 used `wazuh/single-node/integrations/custom-w2thive`; Wazuh 5 replaces manager-side integrations with Notifications channels and Alerting monitors configured in the dashboard. Channel headers are stored in the OpenSearch cluster, so use a dedicated TheHive API key.
+- The Wazuh 4.14 stack is retained for rollback with its original named volumes. Do not run it together with Wazuh 5 because their published host ports overlap; do not remove its volumes until migration is accepted.
 - Keep secrets and runtime credentials out of documentation and diffs. `.env`, `secret.conf`, generated `index.conf`, private keys, and certificate material may be tracked in this checkout, but must be treated as sensitive deployment state.
 - Edit template/application files rather than generated state when possible:
   - TheHive: `thehive/config/application.conf`, `index.conf.template`, `secret.conf.template`

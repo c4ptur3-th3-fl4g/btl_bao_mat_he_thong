@@ -112,6 +112,7 @@ services:
     memswap_limit: 4G
     networks:
       - thehive-network
+      - wazuh-integration
     ports:
       - '0.0.0.0:9000:9000'
     healthcheck:
@@ -166,3 +167,6 @@ services:
 
 networks:
   thehive-network:
+  wazuh-integration:
+    name: thehive-wazuh
+    external: true
